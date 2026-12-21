@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prepare": "vp config --no-agent",
+    "setup:hooks": "vp config --no-agent",
     "canvas:setup": "pnpm install --frozen-lockfile --filter . --filter \"@t3tools/web...\" --filter t3... --filter \"@t3tools/scripts...\" --filter ./oxlint-plugin-t3code --filter \"./packages/*\"",
     "canvas": "node scripts/dev-runner.ts dev --no-seed --home-dir ./.t3",
     "dev": "node scripts/dev-runner.ts dev",
