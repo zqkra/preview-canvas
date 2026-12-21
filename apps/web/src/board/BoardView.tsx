@@ -132,6 +132,7 @@ import {
   nextVariantPlacement,
   type CanvasBounds,
   canvasBounds,
+  agentNoteKey,
   type CanvasMedia,
   type CanvasNode,
   type PreviewFrame,
@@ -2824,6 +2825,7 @@ const CanvasNodeBody = memo(function CanvasNodeBody(props: {
     return note !== null ? (
       <CanvasNoteCard
         noteId={id}
+        itemId={note.itemId}
         text={note.text}
         threadRef={threadRef}
         workspaceRoot={workspaceRoot}
@@ -3291,90 +3293,158 @@ function CanvasLabel(props: {
   );
 }
 
-/** The agent's answer stays in chat. Only this copy is editable. */
+/** A row keeps personal notes across turns. An edit to an agent answer only applies to that answer. */
 function CanvasNoteCard(props: {
   readonly noteId: string;
+  readonly itemId: string;
   readonly text: string;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
   readonly onMeasure: (size: CanvasSize) => void;
 }) {
   const gt = useGT();
-  const manual = useThreadViewStore(
-    (s) => s.notesByThreadKey[scopedThreadKey(props.threadRef)]?.[props.noteId],
-  );
+  const key = scopedThreadKey(props.threadRef);
+  const agentId = agentNoteKey(props.noteId, props.itemId);
+  const personal = useThreadViewStore((s) => s.notesByThreadKey[key]?.[props.noteId]);
+  const revision = useThreadViewStore((s) => s.notesByThreadKey[key]?.[agentId]);
   const editNote = useThreadViewStore((s) => s.editNote);
-  const [editing, setEditing] = useState(false);
-  const text = manual ?? props.text;
-  const report = useEffectEvent((height: number) =>
-    props.onMeasure({ w: CANVAS_LAYOUT.noteWidth, h: Math.ceil(height) }),
+  const [writing, setWriting] = useState(false);
+  const compact = !props.text && !personal && !writing;
+  const report = useEffectEvent((element: HTMLDivElement) =>
+    props.onMeasure({ w: element.offsetWidth, h: element.offsetHeight }),
   );
-  // Keep the same subscription when a measurement changes the board layout.
   const observe = useStableCallback((element: HTMLDivElement) => {
-    report(element.offsetHeight);
-    return observeResize(element, () => report(element.offsetHeight));
+    report(element);
+    return observeResize(element, () => report(element));
   });
+  const hint = gt`Saved on this device. Use a comment to ask the agent for a change.`;
   return (
     <div
       ref={observe}
-      dir="auto"
+      className="absolute top-0 left-0 rounded-md bg-card text-foreground shadow-sm ring-1 ring-border focus-within:ring-ring"
+      style={{
+        width: compact ? 240 : CANVAS_LAYOUT.noteWidth,
+        padding: `${NOTE_PADDING.y}px ${NOTE_PADDING.x}px`,
+      }}
+    >
+      <div style={{ zoom: NOTE_TEXT_ZOOM }}>
+        {props.text && (
+          <CanvasNoteSection
+            key={agentId}
+            title={revision === undefined ? gt`Agent` : gt`Agent (edited)`}
+            label={gt`Edit agent note`}
+            text={revision ?? props.text}
+            onSave={(value) => {
+              if (value !== null)
+                editNote(props.threadRef, agentId, value === props.text ? null : value);
+            }}
+            onRestore={
+              revision === undefined ? undefined : () => editNote(props.threadRef, agentId, null)
+            }
+          >
+            <ChatMarkdown
+              text={revision ?? props.text}
+              cwd={props.workspaceRoot ?? undefined}
+              threadRef={props.threadRef}
+            />
+          </CanvasNoteSection>
+        )}
+        <div className={cn(props.text && "mt-3 border-t border-border pt-2")}>
+          {personal || writing ? (
+            <CanvasNoteSection
+              title={gt`My note`}
+              label={gt`Edit note`}
+              text={personal ?? ""}
+              startEditing={writing}
+              onSave={(value) => {
+                if (value !== null) editNote(props.threadRef, props.noteId, value);
+                setWriting(false);
+              }}
+            >
+              <div className="text-sm whitespace-pre-wrap break-words">{personal}</div>
+            </CanvasNoteSection>
+          ) : (
+            <button
+              type="button"
+              className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+              aria-description={hint}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() => setWriting(true)}
+            >
+              <PlusIcon className="size-3.5" />
+              <T>Add note</T>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CanvasNoteSection(props: {
+  readonly title: string;
+  readonly label: string;
+  readonly text: string;
+  readonly startEditing?: boolean;
+  readonly onSave: (value: string | null) => void;
+  readonly onRestore?: (() => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const [editing, setEditing] = useState(props.startEditing ?? false);
+  return (
+    <div
       data-canvas-text=""
       onDoubleClick={(event) => {
         if (!(event.target as Element).closest("a,button")) setEditing(true);
       }}
-      className={cn(
-        "absolute top-0 left-0 rounded-md bg-card text-foreground shadow-sm ring-1",
-        editing ? "ring-ring" : "ring-border",
-      )}
-      style={{ width: CANVAS_LAYOUT.noteWidth, padding: `${NOTE_PADDING.y}px ${NOTE_PADDING.x}px` }}
     >
-      {!editing && (
-        <div
-          className="absolute right-0 bottom-full flex origin-bottom-right items-center pb-1 opacity-0 group-hover/item:opacity-100 focus-within:opacity-100"
-          style={{ transform: UNZOOM }}
-          onPointerDown={(event) => event.stopPropagation()}
-          onDoubleClick={(event) => event.stopPropagation()}
-        >
-          {manual !== undefined && (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              title={gt`Restore agent note`}
-              aria-label={gt`Restore agent note`}
-              onClick={() => editNote(props.threadRef, props.noteId, null)}
-            >
-              <Undo2Icon />
-            </Button>
-          )}
+      <div
+        className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground"
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        <span className="mr-auto">{props.title}</span>
+        {!editing && props.onRestore && (
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt`Edit note`}
-            title={gt`Edit note`}
+            title={gt`Restore agent note`}
+            aria-label={gt`Restore agent note`}
+            onClick={props.onRestore}
+          >
+            <Undo2Icon />
+          </Button>
+        )}
+        {!editing && (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={props.label}
+            title={props.label}
             onClick={() => setEditing(true)}
           >
             <PencilIcon />
           </Button>
-        </div>
-      )}
-      <div style={{ zoom: NOTE_TEXT_ZOOM }}>
+        )}
+      </div>
+      <div dir="auto">
         {editing ? (
-          <CanvasTextField
-            label={gt`Edit note`}
-            text={text}
-            multiline
-            onFinish={(value) => {
-              if (value?.trim())
-                editNote(props.threadRef, props.noteId, value === props.text ? null : value);
-              setEditing(false);
-            }}
-          />
+          <>
+            <CanvasTextField
+              label={props.label}
+              text={props.text}
+              multiline
+              onFinish={(value) => {
+                props.onSave(value);
+                setEditing(false);
+              }}
+            />
+            <div className="mt-2 text-xs text-muted-foreground">
+              <T>Only on this device. Use a comment to message the agent.</T>
+            </div>
+          </>
         ) : (
-          <ChatMarkdown
-            text={text}
-            cwd={props.workspaceRoot ?? undefined}
-            threadRef={props.threadRef}
-          />
+          props.children
         )}
       </div>
     </div>

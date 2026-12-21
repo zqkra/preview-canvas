@@ -3,6 +3,7 @@ import { EnvironmentId, type OrchestrationV2ProjectedTurnItem, ThreadId } from "
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  agentNoteKey,
   CANVAS_LAYOUT,
   canvasRows,
   commentItemIds,
@@ -230,6 +231,51 @@ describe("canvas rows", () => {
     expect(rows[0]?.note).toBeNull();
   });
 
+  it("keeps the reasoning and supporting links without repeating files and pin outcomes", () => {
+    const [row] = canvasRows(
+      [
+        ask("ask", "Revise the hero"),
+        wrote("hero", "hero.html"),
+        reply(
+          "answer",
+          [
+            "Compare [the page](hero.html) with [the brief](brief.md).",
+            "- [Preview](hero.html)",
+            "#1: Done: Changed the button.",
+            "#2: Not changed: Waiting on an asset.",
+            "[Spec](brief.md)",
+          ].join("\n"),
+        ),
+      ],
+      context,
+    );
+    expect(row?.note?.text).toBe(
+      "Compare [the page](hero.html) with [the brief](brief.md).\n[Spec](brief.md)",
+    );
+  });
+
+  it("updates the right explanation when several earlier rows are revised", () => {
+    const rows = canvasRows(
+      [
+        ask("one", "A"),
+        wrote("a", "a.html"),
+        reply("first", "First."),
+        ask("two", "B"),
+        wrote("b", "b.html"),
+        reply("second", "Second."),
+        ask("three", "Change B"),
+        wrote("edit", "b.html"),
+        reply("third", "New B."),
+        ask("four", "Change both"),
+        wrote("edit-a", "a.html"),
+        wrote("edit-b", "b.html"),
+        reply("fourth", "Both."),
+      ],
+      context,
+    );
+    expect(rows.map((r) => r.note?.text)).toEqual(["First.", "New B."]);
+  });
+
   it("finds the latest item that showed a visual, without the thread's folder", () => {
     expect(
       latestCanvasChangeId([
@@ -266,6 +312,15 @@ describe("canvas layout", () => {
     ],
     context,
   );
+
+  it("reserves a compact add action for file-only turns and expands saved notes", () => {
+    const id = noteNodeId(rows[1]!);
+    const empty = layoutCanvas(rows, new Map(), {}).find((node) => node.id === id);
+    expect(empty?.w).toBeLessThan(CANVAS_LAYOUT.noteWidth);
+    const saved = layoutCanvas(rows, new Map(), {}, { [id]: "Try a darker background" });
+    expect(saved.find((node) => node.id === id)?.w).toBe(CANVAS_LAYOUT.noteWidth);
+    expect(rows[1]?.note).toBeNull();
+  });
 
   it("fits a renamed heading without changing the request or its note", () => {
     const original = layoutCanvas(rows, new Map(), {});
@@ -318,6 +373,7 @@ describe("canvas layout", () => {
     const sizes = new Map([["ref", { w: 1440, h: 22533 }]]);
     const original = layoutCanvas(board, sizes, {});
     const expanded = layoutCanvas(board, sizes, { ref: { x: -1520, y: 64, viewport: null } });
+    expect(original.some((node) => node.id === noteNodeId(reference))).toBe(false);
     expect(original[0]).toMatchObject({ w: 1440, h: 775, viewport: { w: 1440, h: 775 } });
     expect(expanded[0]).toMatchObject({ w: 1440, h: 22533 });
     expect(expanded[0]).not.toHaveProperty("viewport");
@@ -425,6 +481,8 @@ describe("canvas view state", () => {
     ];
     const original = canvasRows(turns, context)[0]!;
     const id = noteNodeId(original);
+    const oldKey = agentNoteKey(id, original.note!.itemId);
+    editNote(threadRef, oldKey, "Reworded");
     editNote(threadRef, id, "Keep this layout");
     editNote(other, id, "Other note");
     const updated = canvasRows(
@@ -435,6 +493,10 @@ describe("canvas view state", () => {
     expect(useThreadViewStore.getState().notesByThreadKey[key]?.[noteNodeId(updated)]).toBe(
       "Keep this layout",
     );
+    const saved = useThreadViewStore.getState().notesByThreadKey[key]!;
+    expect(saved[agentNoteKey(id, updated.note!.itemId)]).toBeUndefined();
+    expect(saved[oldKey]).toBe("Reworded");
+    editNote(threadRef, oldKey, null);
     editNote(threadRef, id, null);
     expect(useThreadViewStore.getState().notesByThreadKey[key]).toBeUndefined();
     expect(useThreadViewStore.getState().notesByThreadKey[scopedThreadKey(other)]?.[id]).toBe(

@@ -14,6 +14,14 @@ Choose **Open in Canvas** in the browser toolbar. You can start from a blank tab
 - Use **C** to pick a page element or drag across an area or several frames. Hold Shift to add more spots or areas on that design. Selecting across designs groups the whole frames into one comment. Choose **Change** or **Question**, then send or add the comment to your draft. Press Escape to keep an unfinished comment at its pin. Click it to continue writing. Click a sent pin to reply or resolve it.
 - Double-click an HTML file from the thread to try its controls in a sandbox. Choose Full page to see the entire document. Each screen scrolls independently. Press Escape to leave the prototype. You can pause motion or duplicate the file to try another version. Removing an item from the canvas leaves its file intact.
 
-Double-click a note, row title or frame name to edit it on the canvas. Click away to save or press Escape to cancel. Enter saves a title. In a note, Enter starts a line and Command or Ctrl + Enter saves. Clear a title to restore its original name. Hover over a note and choose **Restore agent note** to follow the agent’s latest reply again. Edits stay on this device and leave chat messages and filenames unchanged.
+### Notes and comments
+
+- **Agent** shows the explanation beside the designs. When a later turn revises a single row, its new explanation replaces the previous one. Double-click to edit the local copy. **Restore agent note** undoes the edit. A local revision only applies to that answer.
+- **Add note** gives you a place to write down a decision, even if the agent only returned files. **My note** stays with the row when the agent revises it. Existing local notes from earlier versions appear here. Clear the text and save to remove a note.
+- **Comments** are how you ask the agent for something. Press **C**, select an element and choose **Question** or **Change**. Numbered outcomes belong on their pins.
+
+Double-click text to edit it in place. Click away to save or press Escape to cancel. In a note, Enter starts a line and Command or Ctrl + Enter saves. Enter saves a row title or frame name. Clear a title to restore its original name. Local edits stay on this device and leave chat messages and filenames unchanged.
+
+### Reference limits
 
 Canvas displays a read-only copy of the preview. Text and vector shapes stay sharp as you zoom. Some fonts, animations and external resources may look different. Pages that cannot be copied use a screenshot with limited zoom detail and no DOM inspection. Pinned copies never run the original app’s scripts.

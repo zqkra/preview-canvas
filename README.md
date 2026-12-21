@@ -29,9 +29,11 @@ The web app runs locally in your browser. You need your own signed-in coding age
 1. Add a project you trust and open a thread. Ask your agent to make two standalone HTML designs and link both files in its reply. For example, “Create light.html and dark.html for a homepage with a headline and a See results button. Link both files and explain the layout in two sentences.”
 2. Open **Browser** in the right panel. Maximize it and choose **Open in Canvas**. You can also open a website and pin its current appearance as a reference.
 3. Choose **Duplicate** on an HTML file, then select **Mobile** on the copy. Each copy is a separate file. Zoom changes the board scale, while the device menu changes the actual layout width.
-4. Double-click a note or title to edit it. Press **C** and select an element. Choose **Question** to ask about it or **Change** to request an edit. **Add to message** lets you review several comments before sending.
+4. Choose **Add note** to record a decision beside the agent’s explanation. Double-click either text to edit it locally. Press **C** and select an element. Choose **Question** to ask about it or **Change** to request an edit. **Add to message** lets you review several comments before sending.
 5. Name both files if you want matching edits. Send the message, open each numbered pin to review the response, then resolve it when you are happy with the result.
 
 A captured website is a read-only reference. Editing requires project files your agent can access. Check changes in your project before committing. See the [Canvas guide](docs/user/browser.md#compare-designs-in-canvas) for live interaction, pinning, keyboard shortcuts and snapshot limits.
+
+See the [performance measurements](docs/user/canvas-performance.md) for loading, idle playback and a repeatable thread benchmark.
 
 Source is distributed under the [MIT license](LICENSE). Upstream [trademarks](TRADEMARK.md) remain with their owners.

@@ -256,21 +256,35 @@ function renderedPath(input: unknown): string | null {
 }
 
 /**
- * Each chat item's visuals, by the folder they were read against. Items are immutable and keep
+ * Each chat item's visuals and final note, by the folder they were read against. Items are immutable and keep
  * their identity while unchanged, so a streamed word re-reads only the message it lands in.
  */
-const visualsByItem = new WeakMap<TurnItem, Map<string, ReadonlyArray<FoundVisual>>>();
+interface CanvasContent {
+  readonly visuals: ReadonlyArray<FoundVisual>;
+  readonly answer: CanvasNote | null;
+}
+const contentByItem = new WeakMap<TurnItem, Map<string, CanvasContent>>();
 
-function itemVisuals(item: TurnItem, context: CanvasContext): ReadonlyArray<FoundVisual> {
+function itemContent(item: TurnItem, context: CanvasContext): CanvasContent {
   const key = `${context.threadId}\u0000${context.workspaceRoot ?? ""}`;
-  let byContext = visualsByItem.get(item);
+  let byContext = contentByItem.get(item);
   if (byContext === undefined) {
     byContext = new Map();
-    visualsByItem.set(item, byContext);
+    contentByItem.set(item, byContext);
   }
   const cached = byContext.get(key);
   if (cached !== undefined) return cached;
-  const found = readItemVisuals(item, context);
+  let answer: CanvasNote | null = null;
+  if (
+    item.type === "assistant_message" &&
+    !item.streaming &&
+    item.phase !== "commentary" &&
+    item.delivery !== "async"
+  ) {
+    const text = noteText(item.text, context);
+    if (text) answer = { itemId: item.id, text };
+  }
+  const found = { visuals: readItemVisuals(item, context), answer };
   byContext.set(key, found);
   return found;
 }
@@ -302,20 +316,23 @@ function readItemVisuals(item: TurnItem, context: CanvasContext): ReadonlyArray<
   );
 }
 
-function noteText(text: string): string {
-  const content = text.replace(MARKDOWN_IMAGE, "").trim();
-  // Link lists and per-pin replies already have a place on the board.
-  const hasExplanation = content
+function noteText(text: string, context: CanvasContext): string {
+  // Only strip whole lines that have their own destination on the board. Keep prose,
+  // inline links and references to supporting documents in the explanation.
+  return text
+    .replace(MARKDOWN_IMAGE, "")
     .split("\n")
-    .some(
-      (line) =>
-        line.trim() &&
-        !/^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\[[^\]]+\]\(.+\)\s*|(?:\*\*)?#\d+:.*)$/.test(line),
-    );
-  return hasExplanation ? content : "";
+    .filter((line) => {
+      const content = line.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "");
+      if (/^(?:\*\*)?#\d+:\s*(?:\*\*)?\s*(?:done|not changed|question|answer):/i.test(content))
+        return false;
+      const link = /^\[[^\]]+\]\(((?:[^()\s]|\([^()\s]*\))+)\)$/.exec(content);
+      return !link?.[1] || !visualFromHref(link[1], "", context);
+    })
+    .join("\n")
+    .trim();
 }
 
-/** The canvas rows of a thread's chat, oldest first. */
 /**
  * A file an earlier request showed, shown again: it keeps its place and id, and takes the new
  * copy when the agent wrote or rendered it again. A reply that only links it changes nothing.
@@ -337,10 +354,16 @@ export function canvasRows(
 ): ReadonlyArray<CanvasRow> {
   const rows: CanvasRow[] = [];
   /** Where each file or address first appeared: its row's visuals, and its place there. */
-  const placed = new Map<string, { readonly visuals: CanvasVisual[]; readonly index: number }>();
+  const placed = new Map<
+    string,
+    { readonly visuals: CanvasVisual[]; readonly rowIndex: number; readonly index: number }
+  >();
   const copiesOf = new Map<string, CanvasCopy[]>();
   for (const copy of context.copies ?? []) {
-    if (PAGE_PATH.test(copy.path)) copiesOf.set(copy.of, [...(copiesOf.get(copy.of) ?? []), copy]);
+    if (!PAGE_PATH.test(copy.path)) continue;
+    const siblings = copiesOf.get(copy.of);
+    if (siblings) siblings.push(copy);
+    else copiesOf.set(copy.of, [copy]);
   }
   /** Puts a visual's copies right after it, and theirs after them. */
   const placeCopies = (
@@ -351,7 +374,11 @@ export function canvasRows(
       if (placed.has(copy.path)) continue;
       const visual = copyVisual(copy, context);
       into.keys.set(copy.path, into.visuals.length);
-      placed.set(copy.path, { visuals: into.visuals, index: into.visuals.length });
+      placed.set(copy.path, {
+        visuals: into.visuals,
+        rowIndex: rows.length,
+        index: into.visuals.length,
+      });
       into.visuals.push(visual);
       placeCopies(into, visual.id);
     }
@@ -363,7 +390,7 @@ export function canvasRows(
     /** Where each file or address sits in `visuals`. */
     keys: Map<string, number>;
     answer: CanvasNote | null;
-    edited: Set<ReadonlyArray<CanvasVisual>>;
+    edited: Set<number>;
   } | null = null;
   const finishRow = () => {
     if (row === null) return;
@@ -372,7 +399,8 @@ export function canvasRows(
       rows.push({ id, request, visuals, note: answer });
     } else if (answer && edited.size === 1) {
       // Edits replace a design in place. Keep its explanation current in that same row.
-      const index = rows.findIndex((earlier) => edited.has(earlier.visuals));
+      const [index] = edited;
+      if (index === undefined) return;
       const earlier = rows[index];
       if (earlier) rows[index] = { ...earlier, note: answer };
     }
@@ -398,12 +426,13 @@ export function canvasRows(
       answer: null,
       edited: new Set(),
     };
-    for (const found of itemVisuals(item, context)) {
+    const content = itemContent(item, context);
+    for (const found of content.visuals) {
       const earlier = placed.get(found.key);
       if (earlier !== undefined && earlier.visuals !== row.visuals) {
         const shownBefore = earlier.visuals[earlier.index];
         if (shownBefore !== undefined) {
-          if (item.type !== "assistant_message") row.edited.add(earlier.visuals);
+          if (item.type !== "assistant_message") row.edited.add(earlier.rowIndex);
           earlier.visuals[earlier.index] = updatedVisual(
             shownBefore,
             found.visual,
@@ -415,7 +444,11 @@ export function canvasRows(
       const shown = row.keys.get(found.key);
       if (shown === undefined) {
         row.keys.set(found.key, row.visuals.length);
-        placed.set(found.key, { visuals: row.visuals, index: row.visuals.length });
+        placed.set(found.key, {
+          visuals: row.visuals,
+          rowIndex: rows.length,
+          index: row.visuals.length,
+        });
         row.visuals.push(found.visual);
         placeCopies(row, found.visual.id);
       } else if (found.visual.kind === "render" && row.visuals[shown]?.kind === "page") {
@@ -423,15 +456,7 @@ export function canvasRows(
         placeCopies(row, found.visual.id);
       }
     }
-    if (
-      item.type === "assistant_message" &&
-      !item.streaming &&
-      item.phase !== "commentary" &&
-      item.delivery !== "async"
-    ) {
-      const text = noteText(item.text);
-      if (text) row.answer = { itemId: item.id, text };
-    }
+    if (content.answer) row.answer = content.answer;
   }
   finishRow();
   return rows;
@@ -472,7 +497,7 @@ export function latestCanvasChangeId(
     const item = items[index]?.item;
     if (item === undefined) continue;
     const context = { threadId: item.threadId, workspaceRoot: DETECTION_ROOT };
-    if (itemVisuals(item, context).length > 0) return item.id;
+    if (itemContent(item, context).visuals.length > 0) return item.id;
   }
   return null;
 }
@@ -650,6 +675,13 @@ export function isDrawing(visual: CanvasVisual): boolean {
   return visual.kind === "image" && /\.svg$/i.test(visual.title);
 }
 
+/** Local revisions apply to one answer. The row key itself holds the user's own note. */
+export function agentNoteKey(noteId: string, itemId: string): string {
+  return `${noteId}:agent:${itemId}`;
+}
+
+const EMPTY_NOTE: CanvasNote = { itemId: "", text: "" };
+
 export function noteNodeId(row: CanvasRow): string {
   return `${row.id}:note`;
 }
@@ -704,9 +736,19 @@ export function layoutCanvas(
       place(size, { kind: "visual", visual });
     }
     const noteId = noteNodeId(row);
-    if (row.note !== null) {
-      const estimate = { w: CANVAS_LAYOUT.noteWidth, h: estimatedNoteHeight(row.note.text) };
-      place(sizes.get(noteId) ?? estimate, { kind: "note", note: row.note });
+    // A compact writing affordance also works for file-only turns. A captured browser
+    // reference has its own annotations and must keep its original fit.
+    if (row.note || row.visuals.some((v) => v.kind !== "page" || v.resource._tag !== "preview")) {
+      const note = row.note ?? EMPTY_NOTE;
+      const size =
+        sizes.get(noteId) ??
+        (row.note || textEdits?.[noteId]
+          ? {
+              w: CANVAS_LAYOUT.noteWidth,
+              h: estimatedNoteHeight(note.text || textEdits?.[noteId] || ""),
+            }
+          : { w: 240, h: 80 });
+      place(size, { kind: "note", note });
     }
 
     const request = requestTitle(row.request);
