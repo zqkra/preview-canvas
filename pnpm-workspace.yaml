@@ -1,3 +1,7 @@
+# Let canvas:setup install the locked web and server subset once. A pre-script
+# install would also try to apply patches for apps outside this distribution.
+verifyDepsBeforeRun: false
+
 packages:
   - apps/*
   - apps/mobile-nitro/Modules/*
