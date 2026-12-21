@@ -2,7 +2,7 @@
 
 Compare live pages and local HTML designs in your coding workspace. Point at a button, ask why it moved, then ask your agent to try another version. Review the result at desktop and phone sizes side by side.
 
-Built by [@zqkra](https://github.com/zqkra) on [Arseniy’s original Canvas](https://x.com/plurvlism/status/2131102978673176705). This is an **unofficial web and server fork** of [T3 Code](https://github.com/pingdotgg/t3code/tree/d658bfd40f11a094adbc5fc39a6a0673a0e7ece4), independent of T3 Tools, Inc. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc.
+Built by [@zqkra](https://github.com/zqkra) on [Arseniy’s original Canvas](https://x.com/plurvlism/status/2131102978673176705). This is an **unofficial web and server fork** of [T3 Code](https://github.com/pingdotgg/t3code/tree/9950cb66e972a44c61ba609c5a204cb6e194f4e8), independent of T3 Tools, Inc. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc.
 
 ## Run locally
 
