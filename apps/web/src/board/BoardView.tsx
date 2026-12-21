@@ -175,7 +175,7 @@ interface Camera {
   readonly z: number;
 }
 
-const MIN_ZOOM = 0.03;
+const MIN_ZOOM = 0.01;
 const MAX_ZOOM = 8;
 const FIT_PADDING = 48;
 /** Room for the buttons above the canvas when it is fitted. */
@@ -319,7 +319,7 @@ const STAND_INS_RECHECK_MS = 60_000;
 function isBigEnough(node: CanvasNode, camera: Camera, wasLive: boolean): boolean {
   const width =
     node.kind === "visual" && node.visual.kind === "page"
-      ? Math.max(node.w, PAGE_VIEWPORT_WIDTH)
+      ? Math.max(node.w, PAGE_VIEWPORT_WIDTH, node.viewport ? 0 : node.h)
       : node.w;
   return width * camera.z >= (wasLive ? KEEP_PAGE_MIN_SCREEN_WIDTH : LIVE_PAGE_MIN_SCREEN_WIDTH);
 }
@@ -929,14 +929,7 @@ function BoardCanvas(
     if (commentDraft.frame) clearPagePick(commentDraft.frame);
     setCommentDraft(null);
   };
-  /** The pages and videos whose motion is held still, to comment on a moment. */
-  const [pausedIds, setPausedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const pauseItem = (id: string, paused: boolean) => {
-    const next = new Set(pausedIds);
-    if (paused) next.add(id);
-    else next.delete(id);
-    setPausedIds(next);
-  };
+  const [pausedId, setPausedId] = useState<string | null>(null);
   /** Where each page is now, as it reports it: its comments' pins are placed from it. */
   const [pageLayouts, setPageLayouts] = useState<Readonly<Record<string, CanvasPageLayout>>>({});
   const takeLayout = (id: string, layout: CanvasPageLayout) =>
@@ -994,6 +987,24 @@ function BoardCanvas(
     drag?.moved && drag.ids.includes(id) ? movedOrder.length + 1 : movedOrder.indexOf(id) + 1;
 
   const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(null);
+  const [boardVisible, setBoardVisible] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stop playback in hidden tabs and collapsed panels
+  useEffect(() => {
+    if (!viewportElement) return;
+    const doc = viewportElement.ownerDocument;
+    let visible = false;
+    const update = () => setBoardVisible(visible && !doc.hidden);
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = Boolean(entry?.isIntersecting);
+      update();
+    });
+    observer.observe(viewportElement);
+    doc.addEventListener("visibilitychange", update);
+    return () => {
+      observer.disconnect();
+      doc.removeEventListener("visibilitychange", update);
+    };
+  }, [viewportElement]);
   const [viewport, setViewport] = useState<CanvasSize>({ w: 0, h: 0 });
   /** Null until the user moves the view: until then it follows the fit. */
   const [movedCamera, setMovedCamera] = useState<Camera | null>(() => {
@@ -1255,6 +1266,13 @@ function BoardCanvas(
     marquee?.moved && marquee.tool === "move" ? marqueeSelection(marquee) : selection;
   const selectedNodes = nodes.filter((node) => selectedIds.includes(node.id));
   const selectedFrames = selectedNodes.filter((node) => node.kind === "visual");
+  const focusId = activeNodeId ?? (selection.length === 1 ? selection[0] : null);
+  const focused =
+    focusId && boardVisible && tool === "move" && focusId !== pausedId
+      ? nodes.find((node) => node.id === focusId)
+      : null;
+  const playingId = focused && isOnScreen(focused, camera, viewport) ? focused.id : null;
+  if (pausedId !== null && pausedId !== focusId) setPausedId(null);
 
   /** A press on the empty canvas: a drag draws a box, or moves the view with Space held. */
   const startPress = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1673,7 +1691,16 @@ function BoardCanvas(
       view: camera,
       resize: resize ? { w: node.w, h: node.h } : null,
       from: Object.fromEntries(
-        group.map((item) => [item.id, { ...moved[item.id], x: item.x, y: item.y }]),
+        group.map((item) => [
+          item.id,
+          {
+            ...(moved[item.id]?.viewport !== undefined
+              ? { viewport: moved[item.id]!.viewport }
+              : {}),
+            x: item.x,
+            y: item.y,
+          },
+        ]),
       ),
       by: { x: 0, y: 0 },
       moved: false,
@@ -1713,10 +1740,8 @@ function BoardCanvas(
     minimizeDraft();
     const requestId = randomId();
     const view = pageLayouts[nodeId]?.frame;
-    const node = visualById(nodeId);
-    const scroll =
-      moved[nodeId]?.viewport !== undefined ||
-      (node?.kind === "page" && node.resource._tag === "preview");
+    const node = nodes.find((item) => item.id === nodeId);
+    const scroll = node?.kind === "visual" && node.viewport !== undefined;
     requestPageArea(
       frame,
       requestId,
@@ -1843,7 +1868,13 @@ function BoardCanvas(
     const node = nodeById(id);
     return node?.kind === "visual" ? node.visual : null;
   };
-  const onNodePause = useStableCallback(pauseItem);
+  const onNodePause = useStableCallback((id: string, paused: boolean) => {
+    setPausedId(paused ? id : null);
+    if (!paused && activeNodeId !== id) {
+      chooseTool("move");
+      setSelection([id]);
+    }
+  });
   const showScreen = (id: string, screen: CanvasSize | null) => {
     const node = nodeById(id);
     if (
@@ -1851,15 +1882,40 @@ function BoardCanvas(
       (screen ? node.viewport?.w === screen.w && node.viewport.h === screen.h : !node.viewport)
     )
       return;
+    // A long reference needs its own column, otherwise it covers manually placed designs.
+    // Keep its top edge under the pointer and leave the rest of the layout untouched.
+    const capture =
+      node.visual.kind === "page" && node.visual.resource._tag === "preview"
+        ? node.visual.resource
+        : null;
+    const previous = moved[id]?.beforeExpand;
+    const expand =
+      capture &&
+      !screen &&
+      nodes.some(
+        (other) =>
+          other.id !== id &&
+          other.y + other.h > node.y &&
+          other.x < node.x + capture.width &&
+          other.x + other.w > node.x,
+      );
+    const position =
+      expand && capture
+        ? { x: (bounds?.x ?? node.x) - capture.width - CANVAS_LAYOUT.gap, y: node.y }
+        : (previous ?? { x: node.x, y: node.y });
     moveItem(props.threadRef, id, {
-      x: node.x,
-      y: node.y,
-      ...(screen ? { viewport: screen } : {}),
+      ...position,
+      viewport: screen,
+      ...(expand ? { beforeExpand: { x: node.x, y: node.y } } : {}),
     });
     // A new viewport can change the location of the active comment.
     if (commentDraft?.itemId === id) minimizeDraft();
     setOpenPinId(null);
-    moveCamera(camera);
+    moveCamera({
+      ...camera,
+      x: camera.x + (node.x - position.x) * camera.z,
+      y: camera.y + (node.y - position.y) * camera.z,
+    });
   };
   const onNodeScreen = useStableCallback(showScreen);
   const onNodeLayout = useStableCallback(takeLayout);
@@ -1881,6 +1937,7 @@ function BoardCanvas(
     }
     setSelection([]);
     setOpenPinId(null);
+    setPausedId(null);
     setActiveNodeId(id);
   });
   const onNodeOpenPin = useStableCallback((annotationId: string | null) => {
@@ -2223,7 +2280,7 @@ function BoardCanvas(
               fresh={arrival.fresh.has(node.id)}
               dragging={drag?.moved === true && drag.ids.includes(node.id)}
               commenting={tool === "comment"}
-              paused={pausedIds.has(node.id)}
+              paused={playingId !== node.id}
               onPause={onNodePause}
               onRemove={onNodeRemove}
               canDuplicate={
@@ -2775,9 +2832,10 @@ const CanvasNodeBody = memo(function CanvasNodeBody(props: {
     ) : null;
   }
   if (visual === null) return null;
-  // Pages the agent wrote and videos can be held still; T3's own renders can't be reached.
   const moving =
-    (visual.kind === "page" && visual.resource._tag !== "preview") || visual.kind === "video";
+    (visual.kind === "page" && visual.resource._tag !== "preview") ||
+    visual.kind === "video" ||
+    visual.kind === "render";
   return (
     <>
       {labelled ? (
@@ -2883,13 +2941,13 @@ function PauseButton(props: {
 }) {
   const gt = useGT();
   return (
-    <span className={props.paused ? SHOWN_ACTION : HOVER_ACTION}>
+    <span className={props.paused ? HOVER_ACTION : SHOWN_ACTION}>
       <Tooltip>
         <TooltipTrigger
           render={
             <Button
               variant="ghost"
-              size={props.paused ? "xs" : "icon-xs"}
+              size="icon-xs"
               aria-label={props.paused ? gt`Play` : gt`Pause`}
               aria-pressed={props.paused}
               data-canvas-pause={props.paused ? "paused" : "playing"}
@@ -2902,14 +2960,7 @@ function PauseButton(props: {
             />
           }
         >
-          {props.paused ? (
-            <>
-              <PlayIcon />
-              <T>Paused</T>
-            </>
-          ) : (
-            <PauseIcon />
-          )}
+          {props.paused ? <PlayIcon /> : <PauseIcon />}
         </TooltipTrigger>
         <TooltipPopup side="top">
           {props.paused ? <T>Play again</T> : <T>Pause its motion, to comment on a moment</T>}
@@ -2965,14 +3016,25 @@ function PageViewButton(props: {
     {
       id: "whole",
       size: null,
-      label: props.original ? `${props.original.width} × ${props.original.height}` : gt`Full page`,
+      label: gt`Full page`,
       icon: FrameIcon,
     },
+    ...(props.original
+      ? [
+          {
+            id: "original",
+            size: { w: props.original.width, h: props.original.height },
+            label: gt`Original`,
+            icon: FrameIcon,
+          },
+        ]
+      : []),
     { id: "desktop", size: PAGE_SCREEN_SIZE, label: gt`Desktop`, icon: MonitorIcon },
     { id: "tablet", size: TABLET_SIZE, label: gt`Tablet`, icon: TabletIcon },
     { id: "mobile", size: PHONE_SIZE, label: gt`Mobile`, icon: SmartphoneIcon },
   ].filter(
-    ({ size }) =>
+    ({ id, size }) =>
+      id === "original" ||
       !size ||
       !props.original ||
       size.w !== props.original.width ||
@@ -3341,6 +3403,7 @@ function CanvasVisualView(props: {
       return props.live ? (
         <CanvasRender
           onExit={props.onExit}
+          paused={props.paused}
           visual={visual}
           threadRef={props.threadRef}
           active={props.active}
@@ -3354,6 +3417,8 @@ function CanvasVisualView(props: {
       if (visual.resource._tag === "preview")
         return props.live ? (
           <OfflinePage
+            wholePage={!props.screen && !visual.resource.raster}
+            onMeasure={props.onMeasure}
             frame={visual.resource}
             onCommentSection={props.onCommentSection}
             active={props.active}
@@ -3424,6 +3489,8 @@ function usePageLayout(onLayout: (layout: CanvasPageLayout) => void) {
 }
 
 function OfflinePage(props: {
+  readonly wholePage: boolean;
+  readonly onMeasure: (size: CanvasSize) => void;
   readonly onCommentSection: (frame: Window, area: CanvasArea, pageRect: PageBox) => void;
   readonly anchors: ReadonlyArray<PageAnchor>;
   readonly onLayout: (layout: CanvasPageLayout) => void;
@@ -3433,7 +3500,7 @@ function OfflinePage(props: {
 }) {
   const [nonce] = useState(() => randomUUID());
   const { html, width, height } = props.frame;
-  const srcDoc = offlineCanvasPage(html, width, height, nonce);
+  const srcDoc = offlineCanvasPage(html, width, height, nonce, props.wholePage);
   const scheme = /^<html\b[^>]*\bdata-t3-scheme="(dark|light)"/i.exec(html)?.[1];
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [sections, setSections] = useState<ReadonlyArray<PageSection>>([]);
@@ -3446,7 +3513,12 @@ function OfflinePage(props: {
     if (message?.type === "viewport") {
       setView((previous) => (samePageBox(previous, message.frame) ? previous : message.frame));
     }
-    if (message) reportLayout(message, true);
+    if (message?.type === "box" && props.wholePage) {
+      const size = pageFrameSize(message.box);
+      setView({ x: 0, y: 0, ...size });
+      props.onMeasure(size);
+    }
+    if (message) reportLayout(message, !props.wholePage);
   });
   const requestAnchors = () => {
     const frame = frameRef.current?.contentWindow;
@@ -3544,6 +3616,7 @@ function PageSketchView(props: {
 
 /** A page the agent rendered in the chat, from the copy T3 saved of it. */
 function CanvasRender(props: {
+  readonly paused: boolean;
   readonly onExit: () => void;
   readonly visual: Extract<CanvasVisual, { readonly kind: "render" }>;
   readonly threadRef: ScopedThreadRef;
@@ -3572,6 +3645,7 @@ function CanvasRender(props: {
       style={{ visibility: props.standIn ? "hidden" : undefined }}
     >
       <HtmlRenderDocument
+        canvasPaused={props.paused}
         src={src}
         title={title}
         threadRef={props.threadRef}
@@ -3709,8 +3783,6 @@ function CanvasPage(props: {
     // A page that loaded again has forgotten which elements to follow.
     const target = frameRef.current?.contentWindow;
     if (target && props.anchors.length > 0) requestPageAnchors(target, props.anchors);
-    // A page that loads while motion is held still is held still too.
-    if (props.paused) freezePage(event.source as Window, true);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds a sandboxed page's motion still, or lets it go; only the page can reach its own animations
   useEffect(() => {
@@ -3746,6 +3818,10 @@ function CanvasPage(props: {
       {/* Same sandbox as T3's HTML file viewer: scripts run, but with an opaque origin. */}
       <iframe
         ref={frameRef}
+        onLoad={(event) => {
+          const frame = event.currentTarget.contentWindow;
+          if (frame) freezePage(frame, props.paused);
+        }}
         srcDoc={srcDoc}
         title={props.title}
         sandbox="allow-scripts allow-forms allow-popups allow-downloads"

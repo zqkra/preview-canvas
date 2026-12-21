@@ -1,3 +1,5 @@
+import { CANVAS_MOTION_SCRIPT } from "@t3tools/shared/previewCanvas";
+
 /**
  * A page on the canvas runs in a sandboxed frame the app cannot reach into, so it gets a small
  * script that reports the page's painted box, for a frame the size of the work; the element under
@@ -10,7 +12,7 @@ export const PAGE_VIEWPORT_WIDTH = 1280;
 /** The height pages are laid out at; a page made to fill the screen fills this. */
 export const PAGE_VIEWPORT_HEIGHT = 800;
 /** A page shown whole is at most this tall; a longer one scrolls inside its frame. */
-export const PAGE_MAX_HEIGHT = 20000;
+export const PAGE_MAX_HEIGHT = 60000;
 
 const PAGE_MESSAGE_SOURCE = "t3-canvas-page";
 const HOST_MESSAGE_SOURCE = "t3-canvas-host";
@@ -308,7 +310,8 @@ const bridgeScript = (
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     const all = body.getElementsByTagName("*");
     const found = [];
-    for (let i = 0; i < all.length && i < 5000; i++) {
+    // A captured document already has a definite width and scroll height. It never needs a sketch.
+    for (let i = 0; !PREVIEW && i < all.length && i < 5000; i++) {
       const el = all[i];
       if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.hasAttribute("data-t3-canvas")) continue;
       const box = el.getBoundingClientRect();
@@ -322,20 +325,24 @@ const bridgeScript = (
     }
     const width = root.clientWidth;
     const pageH = Math.max(root.scrollHeight, body.getBoundingClientRect().bottom + sy);
-    let box = isFinite(l) ? artboard(width, pageH, sx, sy, { l: l, t: t, r: r, b: b }) : null;
+    let box = !PREVIEW && isFinite(l) ? artboard(width, pageH, sx, sy, { l: l, t: t, r: r, b: b }) : null;
     const piece = box !== null;
-    if (!piece && (painted(root) || painted(body) || !isFinite(l))) {
+    if (PREVIEW) {
+      // Captures keep the browser width and the whole scrollable document, including margins.
+      box = { x: 0, y: 0, w: width, h: Math.ceil(pageH) };
+    } else if (!piece && (painted(root) || painted(body) || !isFinite(l))) {
       // A painted page is all of its width, down to where its content ends.
       const bodyBox = body.getBoundingClientRect();
       const margin = parseFloat(getComputedStyle(body).marginBottom) || 0;
-      const bottom = Math.max(isFinite(b) ? b : 0, bodyBox.bottom + sy + margin);
+      // A cropped illustration can extend far past its overflow-hidden hero.
+      const bottom = Math.max(isFinite(b) ? Math.min(b, pageH) : 0, bodyBox.bottom + sy + margin);
       box = { x: 0, y: 0, w: width, h: Math.max(1, Math.ceil(bottom)) };
     } else if (!piece) {
       // Otherwise the frame hugs what is drawn, with a little room for shadows.
       const pad = 8;
       const x = Math.max(0, Math.floor(l) - pad);
       const y = Math.max(0, Math.floor(t) - pad);
-      box = { x: x, y: y, w: Math.max(1, Math.min(root.scrollWidth, Math.ceil(r) + pad) - x), h: Math.max(1, Math.ceil(b) + pad - y) };
+      box = { x: x, y: y, w: Math.max(1, Math.min(root.scrollWidth, Math.ceil(r) + pad) - x), h: Math.max(1, Math.ceil(Math.min(b, pageH)) + pad - y) };
     }
     if (WHOLE) {
       // A page still sized by the frame (screen units in a stylesheet the bridge cannot read)
@@ -506,56 +513,7 @@ const bridgeScript = (
   };
   // Motion held still, so a moment of a moving page can be commented on.
   const realFrame = window.requestAnimationFrame.bind(window);
-  const realCancel = window.cancelAnimationFrame.bind(window);
-  let frozen = false;
-  let heldFrames = [];
-  let heldId = 0;
-  let paused = [];
-  let freezeStyle = null;
-  window.requestAnimationFrame = (callback) => {
-    if (!frozen) return realFrame(callback);
-    heldId -= 1;
-    heldFrames.push({ id: heldId, callback: callback });
-    return heldId;
-  };
-  window.cancelAnimationFrame = (id) => {
-    if (id < 0) heldFrames = heldFrames.filter((frame) => frame.id !== id);
-    else realCancel(id);
-  };
-  const freeze = (on) => {
-    if (on === frozen) return;
-    frozen = on;
-    if (on) {
-      freezeStyle = document.createElement("style");
-      freezeStyle.setAttribute("data-t3-canvas", "");
-      freezeStyle.textContent = "*,*::before,*::after{animation-play-state:paused!important}";
-      document.documentElement.appendChild(freezeStyle);
-      paused = [];
-      if (document.getAnimations) {
-        for (const animation of document.getAnimations()) {
-          if (animation.playState === "running") { animation.pause(); paused.push(animation); }
-        }
-      }
-      for (const media of document.querySelectorAll("video, audio")) {
-        if (!media.paused) { media.pause(); paused.push(media); }
-      }
-      for (const svg of document.querySelectorAll("svg")) {
-        if (svg.pauseAnimations) { svg.pauseAnimations(); paused.push(svg); }
-      }
-    } else {
-      if (freezeStyle) freezeStyle.remove();
-      for (const thing of paused) {
-        try {
-          if (thing.unpauseAnimations) thing.unpauseAnimations();
-          else { const played = thing.play(); if (played && played.catch) played.catch(() => {}); }
-        } catch (e) {}
-      }
-      paused = [];
-      const held = heldFrames;
-      heldFrames = [];
-      for (const frame of held) realFrame(frame.callback);
-    }
-  };
+  ${preview ? "" : CANVAS_MOTION_SCRIPT}
   // Selected words, reported once the selection settles, so the canvas can offer a comment.
   let selectionTimer = 0;
   const reportSelection = () => {
@@ -630,8 +588,6 @@ const bridgeScript = (
       });
     } else if (data.type === "clear") {
       clearOutlines();
-    } else if (data.type === "freeze") {
-      freeze(!!data.on);
     } else if (data.type === "anchors" && Array.isArray(data.anchors)) {
       anchorList = data.anchors.filter((a) => a && typeof a.selector === "string" && typeof a.text === "string");
       lastAnchors = "";
@@ -689,14 +645,22 @@ function escapeAttribute(value: string): string {
  * The page's HTML with the bridge first in its head, so it runs before the page's own scripts,
  * and its links and files resolved against where the page was served from.
  */
-export function offlineCanvasPage(html: string, width: number, height: number, nonce: string) {
+export function offlineCanvasPage(
+  html: string,
+  width: number,
+  height: number,
+  nonce: string,
+  wholePage = false,
+) {
   // Policy and bridge precede all untrusted markup. Only the bridge has the per-frame nonce.
   const policy = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'`;
-  const restoreScroll = `document.addEventListener("DOMContentLoaded", () => {
+  const restoreScroll = wholePage
+    ? ""
+    : `document.addEventListener("DOMContentLoaded", () => {
     const {t3ScrollX,t3ScrollY}=document.documentElement.dataset;
     window.scrollTo({left:Number(t3ScrollX)||0,top:Number(t3ScrollY)||0,behavior:"instant"});
   }, {once:true});`;
-  const bridge = (restoreScroll + bridgeScript(false, width, height, true)).replace(
+  const bridge = (restoreScroll + bridgeScript(wholePage, width, height, true)).replace(
     /<\/script/gi,
     "<\\/script",
   );

@@ -1,3 +1,4 @@
+import { CANVAS_MOTION_SCRIPT } from "./canvasMotion.ts";
 import {
   T3_CODE_DARK_THEME_COLORS,
   T3_CODE_LIGHT_THEME_COLORS,
@@ -522,6 +523,7 @@ function bootstrapMarkup(markup: string): string {
     `<style id="t3-theme">${defaultCss}</style>`,
     `<style>${baseCss}</style>`,
     `<script>${bootstrap}</script>`,
+    `<script>if(new URLSearchParams(location.hash.slice(1)).has("t3-canvas-motion")){${CANVAS_MOTION_SCRIPT}}</script>`,
   ].join("");
 }
 

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { readPageMessage, withCanvasBridge } from "./canvasPageBridge";
+import {
+  offlineCanvasPage,
+  pageFrameSize,
+  readPageMessage,
+  withCanvasBridge,
+} from "./canvasPageBridge";
 
 const scriptOf = (html: string) =>
   /<script data-t3-canvas>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
@@ -14,6 +19,19 @@ describe("canvas page bridge", () => {
       // Parses only: running it needs a page.
       expect(() => new Function(script)).not.toThrow();
     }
+  });
+
+  it("starts a full snapshot at the top without executing captured scripts", () => {
+    const html = "<html><body>Test</body></html>";
+    const original = offlineCanvasPage(html, 1440, 775, "nonce");
+    const expanded = offlineCanvasPage(html, 1440, 775, "nonce", true);
+    expect(original).toContain("t3ScrollY");
+    expect(expanded).not.toContain("t3ScrollY");
+    expect(expanded).toContain("const WHOLE = true");
+    expect(expanded).toContain("script-src 'nonce-nonce'");
+    expect(expanded).not.toContain("window.requestAnimationFrame =");
+    expect(pageFrameSize({ x: 0, y: 0, w: 1440, h: 22533 })).toEqual({ w: 1440, h: 22533 });
+    expect(pageFrameSize({ x: 0, y: 0, w: 1440, h: 1e9 }).h).toBe(60000);
   });
 
   it("accepts finite viewport coordinates and a positive screen size", () => {

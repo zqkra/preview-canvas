@@ -297,6 +297,36 @@ describe("canvas layout", () => {
     expect(at(noteNodeId(rows[0]!))?.x).toBe(400 + CANVAS_LAYOUT.gap + 1280 + CANVAS_LAYOUT.gap);
   });
 
+  it("expands an HTML capture without disturbing the next row and restores the original size", () => {
+    const resource = {
+      _tag: "preview",
+      id: "ref",
+      title: "Site",
+      html: "<main></main>",
+      url: "https://example.com",
+      width: 1440,
+      height: 775,
+      raster: false,
+    } as const;
+    const reference = {
+      id: "preview",
+      request: null,
+      note: null,
+      visuals: [{ id: "ref", kind: "page", title: "Site", resource }],
+    } as const;
+    const board = [reference, ...rows];
+    const sizes = new Map([["ref", { w: 1440, h: 22533 }]]);
+    const original = layoutCanvas(board, sizes, {});
+    const expanded = layoutCanvas(board, sizes, { ref: { x: -1520, y: 64, viewport: null } });
+    expect(original[0]).toMatchObject({ w: 1440, h: 775, viewport: { w: 1440, h: 775 } });
+    expect(expanded[0]).toMatchObject({ w: 1440, h: 22533 });
+    expect(expanded[0]).not.toHaveProperty("viewport");
+    expect(expanded.slice(1)).toEqual(original.slice(1));
+    expect(
+      layoutCanvas(board, sizes, { ref: { x: 0, y: 64, viewport: { w: 390, h: 844 } } })[0],
+    ).toMatchObject({ w: 390, h: 844 });
+  });
+
   it("reflows a single HTML viewport without changing the layout around it", () => {
     const before = layoutCanvas(rows, new Map(), {});
     const after = layoutCanvas(rows, new Map(), {

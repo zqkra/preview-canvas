@@ -546,7 +546,10 @@ export function canResizePage(
 
 /** User-sized HTML frames reflow inside this viewport, independently of canvas zoom. */
 export interface CanvasPlacement extends CanvasPoint {
-  readonly viewport?: CanvasSize;
+  /** Absent keeps a capture at its original size. Null explicitly expands the document. */
+  readonly viewport?: CanvasSize | null;
+  /** Return an expanded reference to its old slot when switching back to a device. */
+  readonly beforeExpand?: CanvasPoint;
 }
 
 /** A moved design starts its own row of variants. Skip occupied positions on that row. */
@@ -693,7 +696,12 @@ export function layoutCanvas(
       lineHeight = Math.max(lineHeight, size.h);
     };
     for (const visual of row.visuals) {
-      place(sizes.get(visual.id) ?? defaultVisualSize(visual), { kind: "visual", visual });
+      // Expanding a browser capture should not push the chat designs down the board.
+      const capture = visual.kind === "page" && visual.resource._tag === "preview";
+      const size = capture
+        ? defaultVisualSize(visual)
+        : (sizes.get(visual.id) ?? defaultVisualSize(visual));
+      place(size, { kind: "visual", visual });
     }
     const noteId = noteNodeId(row);
     if (row.note !== null) {
@@ -722,9 +730,14 @@ export function layoutCanvas(
       const id = item.kind === "note" ? noteId : item.visual.id;
       // Apply the viewport after placement so a resize never moves another design.
       const { x, y } = at(id, item.x, top + item.y);
+      const chosen = moved[id]?.viewport;
       const viewport =
-        item.kind === "visual" && canResizePage(item.visual) ? moved[id]?.viewport : undefined;
-      const { w, h } = viewport ?? item.size;
+        item.kind === "visual" && canResizePage(item.visual)
+          ? chosen === undefined && item.visual.resource._tag === "preview"
+            ? item.size
+            : chosen
+          : undefined;
+      const { w, h } = viewport ?? (chosen === null ? sizes.get(id) : undefined) ?? item.size;
       const box = { id, x, y, w, h, ...(viewport ? { viewport } : {}) };
       nodes.push(
         item.kind === "note"

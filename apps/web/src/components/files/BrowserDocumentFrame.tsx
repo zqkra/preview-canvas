@@ -347,6 +347,7 @@ function FileDocument(props: {
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
+  readonly canvasPaused?: boolean;
   readonly src: string;
   readonly title: string;
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
@@ -364,11 +365,20 @@ export function HtmlRenderDocument(props: {
   const frameRef = props.frameRef ?? internalFrameRef;
   const [src] = useState(
     () =>
-      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
+      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}${props.canvasPaused === undefined ? "" : "&t3-canvas-motion"}`,
   );
   const [loaded, setLoaded] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [followHeight] = useState(htmlRenderHeightFollower);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- control motion inside the isolated Canvas document
+  useEffect(() => {
+    if (loaded && props.canvasPaused !== undefined) {
+      frameRef.current?.contentWindow?.postMessage(
+        { source: "t3-canvas-host", type: "freeze", on: props.canvasPaused },
+        "*",
+      );
+    }
+  }, [frameRef, loaded, props.canvasPaused]);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };

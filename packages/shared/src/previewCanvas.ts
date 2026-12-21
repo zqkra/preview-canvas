@@ -1,3 +1,5 @@
+export { CANVAS_MOTION_SCRIPT } from "./canvasMotion.ts";
+
 // A fixed read in the controlled tab. No code or selectors come from the viewer.
 // Frames are displayed offline, with only the selection bridge allowed to run.
 export const CANVAS_SNAPSHOT_LIMIT = 3_000_000;
